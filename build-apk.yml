@@ -1,0 +1,81 @@
+name: Build Debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip project parts
+        run: |
+          set -e
+          for part in 4ItMusic-part1.zip 4ItMusic-part2.zip 4ItMusic-part3.zip; do
+            echo "Extracting $part"
+            unzip -o -q "$part"
+          done
+          ls 4ItMusic | head -30
+          test -f 4ItMusic/gradlew
+          test -f 4ItMusic/settings.gradle.kts
+
+      - name: Apply build fixes
+        working-directory: 4ItMusic
+        run: |
+          set -e
+          # Gradle type-safe project accessors require the root project name to
+          # start with a letter; "4ItMusic" starts with a digit and fails config.
+          sed -i 's/rootProject.name = "4ItMusic"/rootProject.name = "FourItMusic"/' settings.gradle.kts
+          grep 'rootProject.name' settings.gradle.kts
+          # 5 GB heap OOM-kills small machines; 3 GB is safe on Actions runners.
+          sed -i 's/-Xmx5120m/-Xmx3g/' gradle.properties
+          # Full build needs Sentry/Crashlytics secrets (local.properties) that
+          # are not in this repo; build the FOSS variant instead.
+          sed -i 's/^isFullBuild=true/isFullBuild=false/' gradle.properties
+          # Configuration cache can break first-time CI builds; disable for CI.
+          sed -i 's/^org.gradle.unsafe.configuration-cache=true/org.gradle.unsafe.configuration-cache=false/' gradle.properties
+          grep -E 'jvmargs|isFullBuild|configuration-cache' gradle.properties
+          chmod +x gradlew
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages (compileSdk 37)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          # Project uses compileSdk 37 (minorApiLevel 2), targetSdk 36.
+          # If a package name is not published yet, AGP will try to
+          # auto-download what it needs during the build.
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+          echo "sdk.dir=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" > 4ItMusic/local.properties
+          cat 4ItMusic/local.properties
+
+      - name: Build debug APK
+        working-directory: 4ItMusic
+        run: ./gradlew :androidApp:assembleDebug --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4ItMusic-debug-apk
+          path: 4ItMusic/androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

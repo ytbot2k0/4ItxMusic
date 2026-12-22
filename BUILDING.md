@@ -28,3 +28,18 @@ debug APK automatically.
   needs your own signing keystore.
 - If the build fails, open the failed step log in Actions and share
   the last error lines.
+
+## One-time activation (important)
+The workflow file is in the repo root as `build-apk.yml` because the
+Muse GitHub App does not have permission to write workflow files.
+Move it once, then it works forever:
+
+In Codespaces terminal (repo root):
+```bash
+mkdir -p .github/workflows
+git mv build-apk.yml .github/workflows/build-apk.yml
+git commit -m "Activate APK build workflow"
+git push
+```
+Or on github.com: open `build-apk.yml` -> pencil (edit) -> change the
+filename to `.github/workflows/build-apk.yml` -> Commit.
